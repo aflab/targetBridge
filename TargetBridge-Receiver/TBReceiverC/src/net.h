@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#define IFNAMSIZ_TB 16  /* IFNAMSIZ, without pulling <net/if.h> into every user */
+
 /* Packet callback: called for each complete packet parsed from the stream. */
 typedef void (*tb_pkt_cb)(uint8_t type, const uint8_t *payload, size_t len, void *ud);
 typedef int (*tb_parser_yield_cb)(void *ud);
@@ -31,6 +33,21 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
 
 /* Server: returns listening fd (>=0) or -1 on failure. Non-blocking. */
 int  tb_net_listen   (uint16_t port);
+
+/* Like tb_net_listen, but when ifname is non-empty only connections arriving
+ * on that interface are accepted (IP_BOUND_IF, so it survives address
+ * changes). Returns -1 if the interface does not exist. */
+int  tb_net_listen_on(uint16_t port, const char *ifname);
+
+/* 1 if the connected socket's local address belongs to ifname. */
+int  tb_net_socket_is_on_interface(int fd, const char *ifname);
+
+/* First IPv4 address of ifname into buf. Returns 0 on success. */
+int  tb_net_get_interface_ipv4(const char *ifname, char *buf, size_t bufsz);
+
+/* Names of up, non-loopback interfaces that have an IPv4 address, in system
+ * order without duplicates. Returns the number written (at most max). */
+int  tb_net_list_ipv4_interfaces(char names[][IFNAMSIZ_TB], int max);
 
 /* Accept one client. Returns client fd or -1. Sets non-blocking. */
 int  tb_net_accept   (int server_fd);

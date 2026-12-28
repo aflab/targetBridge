@@ -109,12 +109,29 @@ int tb_parser_feed_until(struct tb_parser *p, const uint8_t *data, size_t n,
 /* ---- Server ----------------------------------------------------------- */
 
 int tb_net_listen(uint16_t port) {
+    return tb_net_listen_on(port, NULL);
+}
+
+int tb_net_listen_on(uint16_t port, const char *ifname) {
+    unsigned int ifindex = 0;
+    if (ifname && ifname[0] != '\0') {
+        ifindex = if_nametoindex(ifname);
+        if (ifindex == 0) {
+            fprintf(stderr, "[net] listen interface %s not found\n", ifname);
+            return -1;
+        }
+    }
+
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) { perror("[net] socket"); return -1; }
 
     int yes = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+    if (ifindex != 0 &&
+        setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifindex, sizeof(ifindex)) < 0) {
+        perror("[net] IP_BOUND_IF"); close(fd); return -1;
+    }
 
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -314,4 +331,58 @@ int tb_net_get_ethernet_ip(char *buf, size_t bufsz) {
 
 int tb_net_get_wifi_ip(char *buf, size_t bufsz) {
     return get_lan_ip_for_kind(buf, bufsz, TB_LAN_INTERFACE_WIFI);
+}
+
+int tb_net_socket_is_on_interface(int fd, const char *ifname) {
+    if (fd < 0 || !ifname || ifname[0] == '\0') return 0;
+    struct sockaddr_in local;
+    socklen_t len = sizeof(local);
+    if (getsockname(fd, (struct sockaddr *)&local, &len) != 0 || local.sin_family != AF_INET) return 0;
+
+    struct ifaddrs *ifa_list = NULL;
+    if (getifaddrs(&ifa_list) != 0) return 0;
+    int found = 0;
+    for (struct ifaddrs *ifa = ifa_list; ifa && !found; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || !ifa->ifa_name) continue;
+        if (strcmp(ifa->ifa_name, ifname) != 0) continue;
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+        found = sin->sin_addr.s_addr == local.sin_addr.s_addr;
+    }
+    freeifaddrs(ifa_list);
+    return found;
+}
+
+int tb_net_get_interface_ipv4(const char *ifname, char *buf, size_t bufsz) {
+    if (!buf || bufsz == 0) return -1;
+    buf[0] = '\0';
+    if (!ifname || ifname[0] == '\0') return -1;
+    struct ifaddrs *ifa_list = NULL;
+    if (getifaddrs(&ifa_list) != 0) return -1;
+    int rc = -1;
+    for (struct ifaddrs *ifa = ifa_list; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || !ifa->ifa_name) continue;
+        if (strcmp(ifa->ifa_name, ifname) != 0) continue;
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+        if (inet_ntop(AF_INET, &sin->sin_addr, buf, (socklen_t)bufsz)) { rc = 0; break; }
+    }
+    freeifaddrs(ifa_list);
+    return rc;
+}
+
+int tb_net_list_ipv4_interfaces(char names[][IFNAMSIZ_TB], int max) {
+    if (!names || max <= 0) return 0;
+    struct ifaddrs *ifa_list = NULL;
+    if (getifaddrs(&ifa_list) != 0) return 0;
+    int count = 0;
+    for (struct ifaddrs *ifa = ifa_list; ifa && count < max; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || !ifa->ifa_name) continue;
+        if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
+        if (strlen(ifa->ifa_name) >= IFNAMSIZ_TB) continue;
+        int seen = 0;
+        for (int i = 0; i < count && !seen; i++) seen = strcmp(names[i], ifa->ifa_name) == 0;
+        if (seen) continue;
+        snprintf(names[count++], IFNAMSIZ_TB, "%s", ifa->ifa_name);
+    }
+    freeifaddrs(ifa_list);
+    return count;
 }

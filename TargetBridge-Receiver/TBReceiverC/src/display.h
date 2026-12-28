@@ -25,7 +25,8 @@ struct tb_display_info {
 enum tb_display_action {
     TB_DISP_ACTION_NONE = 0,
     TB_DISP_ACTION_QUIT = 1 << 0,
-    TB_DISP_ACTION_CYCLE_LANGUAGE = 1 << 1
+    TB_DISP_ACTION_CYCLE_LANGUAGE = 1 << 1,
+    TB_DISP_ACTION_CYCLE_LISTEN_INTERFACE = 1 << 2
 };
 
 struct tb_display *tb_disp_create(int fullscreen);
@@ -73,6 +74,7 @@ void tb_disp_render_status(struct tb_display *d,
                            const char *panel,
                            const char *mode,
                            const char *language,
+                           const char *listen,
                            const char *permissions);
 void tb_disp_render_connecting(struct tb_display *d);
 

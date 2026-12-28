@@ -60,6 +60,7 @@ struct tb_display {
     char          last_panel[128];
     char          last_mode[128];
     char          last_language[96];
+    char          last_listen[128];
     char          last_permissions[160];
     int           last_drawable_w;
     int           last_drawable_h;
@@ -384,6 +385,7 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
                                            const char *panel,
                                            const char *mode,
                                            const char *language,
+                                           const char *listen,
                                            const char *permissions,
                                            int drawable_w,
                                            int drawable_h,
@@ -505,6 +507,10 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
 
     tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.language"), section_font, 15, outer_x + 20.0, footer_top + 32.0, 0.54, 0.62, 0.76);
     tb_disp_draw_text(ctx, language, body_font, 20, outer_x + 20.0, footer_top + 64.0, 0.94, 0.96, 0.99);
+
+    const CGFloat listen_x = outer_x + outer_w / 2.0 + 20.0;
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.listen_interface"), section_font, 15, listen_x, footer_top + 32.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, listen, zh ? body_font : mono_font, 20, listen_x, footer_top + 64.0, 0.94, 0.96, 0.99);
 
     tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.permissions"), section_font, 15, outer_x + 20.0, footer_top + 102.0, 0.54, 0.62, 0.76);
     tb_disp_draw_text(ctx, permissions, body_font, 20, outer_x + 20.0, footer_top + 134.0, 0.94, 0.96, 0.99);
@@ -650,6 +656,7 @@ struct tb_display *tb_disp_create(int fullscreen) {
     d->last_panel[0] = '\0';
     d->last_mode[0] = '\0';
     d->last_language[0] = '\0';
+    d->last_listen[0] = '\0';
     d->last_drawable_w = 0;
     d->last_drawable_h = 0;
     d->cursor_x = 0;
@@ -1218,6 +1225,10 @@ unsigned int tb_disp_poll_actions(struct tb_display *d) {
                  !d->input_intercept_active &&
                  ev.type == SDL_KEYDOWN &&
                  ev.key.keysym.sym == SDLK_l) actions |= TB_DISP_ACTION_CYCLE_LANGUAGE;
+        else if (!d->input_capture_active &&
+                 !d->input_intercept_active &&
+                 ev.type == SDL_KEYDOWN &&
+                 ev.key.keysym.sym == SDLK_i) actions |= TB_DISP_ACTION_CYCLE_LISTEN_INTERFACE;
         else if (d->input_capture_active) {
             struct tb_input_event input_event;
             memset(&input_event, 0, sizeof(input_event));
@@ -1453,6 +1464,7 @@ void tb_disp_render_status(struct tb_display *d,
                            const char *panel,
                            const char *mode,
                            const char *language,
+                           const char *listen,
                            const char *permissions) {
     if (!d || !d->ren || !d->win) return;
 
@@ -1465,6 +1477,7 @@ void tb_disp_render_status(struct tb_display *d,
     if (!mode) mode = tb_i18n_get("receiver.mode.default");
     if (!language) language = tb_i18n_get("receiver.language.auto");
     if (!permissions) permissions = "";
+    if (!listen) listen = "";
 
     int drawable_w = 0, drawable_h = 0;
     if (SDL_GetRendererOutputSize(d->ren, &drawable_w, &drawable_h) < 0 ||
@@ -1479,6 +1492,7 @@ void tb_disp_render_status(struct tb_display *d,
         strcmp(d->last_panel, panel) != 0 ||
         strcmp(d->last_mode, mode) != 0 ||
         strcmp(d->last_language, language) != 0 ||
+        strcmp(d->last_listen, listen) != 0 ||
         strcmp(d->last_permissions, permissions) != 0 ||
         d->last_drawable_w != drawable_w ||
         d->last_drawable_h != drawable_h ||
@@ -1490,11 +1504,12 @@ void tb_disp_render_status(struct tb_display *d,
         snprintf(d->last_panel, sizeof(d->last_panel), "%s", panel);
         snprintf(d->last_mode, sizeof(d->last_mode), "%s", mode);
         snprintf(d->last_language, sizeof(d->last_language), "%s", language);
+        snprintf(d->last_listen, sizeof(d->last_listen), "%s", listen);
         snprintf(d->last_permissions, sizeof(d->last_permissions), "%s", permissions);
         d->last_drawable_w = drawable_w;
         d->last_drawable_h = drawable_h;
         d->status_is_connecting = 0;
-        tb_disp_rebuild_status_texture(d, ip, status, sender, panel, mode, language, permissions,
+        tb_disp_rebuild_status_texture(d, ip, status, sender, panel, mode, language, listen, permissions,
                                        drawable_w, drawable_h, 0);
     }
 
@@ -1527,7 +1542,7 @@ void tb_disp_render_connecting(struct tb_display *d) {
         d->last_drawable_w = drawable_w;
         d->last_drawable_h = drawable_h;
         d->status_is_connecting = 1;
-        tb_disp_rebuild_status_texture(d, "", "", "", "", "", "", "",
+        tb_disp_rebuild_status_texture(d, "", "", "", "", "", "", "", "",
                                        drawable_w, drawable_h, 1);
     }
 

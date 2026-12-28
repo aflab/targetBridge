@@ -14,6 +14,7 @@
  */
 
 #include "net.h"
+#include <net/if.h>
 #include "decoder.h"
 #include "display.h"
 #include "idle_watchdog.h"
@@ -79,6 +80,7 @@ struct app {
     uint64_t last_fps_tick_ms;
     uint64_t last_fps_count;
     uint64_t last_ip_check_ms;
+    int      force_ip_refresh;
     /* Last display-tweak state reported to the sender, so changes made on this
      * Mac (Control Center, System Settings) propagate back and the sender's
      * toggles stay truthful. -1 = nothing sent yet. */
@@ -108,6 +110,8 @@ struct app {
     char     mode_text[128];
     char     language_pref[8];
     char     language_text[96];
+    char     listen_interface[IFNAMSIZ_TB];  /* "" = all interfaces */
+    char     listen_text[128];
     char     permissions_text[160];
     char     sender_ui_language[8];
     char     input_control_mode[32];
@@ -203,6 +207,10 @@ static void tb_set_receiver_mode_requested(char *dest,
 static void tb_refresh_idle_localized_strings(struct app *a);
 static void tb_receiver_load_language_preference(char *dest, size_t size);
 static void tb_receiver_save_language_preference(const char *language_pref);
+static void tb_receiver_read_setting(const char *key, char *dest, size_t size);
+static void tb_receiver_write_settings(const char *language_pref, const char *listen_interface);
+static int  tb_receiver_is_valid_ifname(const char *name);
+static void tb_receiver_refresh_listen_text(struct app *a);
 static void tb_receiver_apply_language_preference(struct app *a);
 static void tb_receiver_cycle_language_preference(struct app *a);
 static void tb_receiver_refresh_language_text(struct app *a);
@@ -287,16 +295,138 @@ static void tb_receiver_load_language_preference(char *dest, size_t size) {
 
 static void tb_receiver_save_language_preference(const char *language_pref) {
     if (!tb_receiver_is_valid_language_pref(language_pref)) return;
-    tb_receiver_ensure_settings_dir();
+    char listen_interface[IFNAMSIZ_TB];
+    tb_receiver_read_setting("listenInterface", listen_interface, sizeof(listen_interface));
+    tb_receiver_write_settings(language_pref, listen_interface);
+}
 
+/* Read a string value from settings.json ("" when missing). */
+static void tb_receiver_read_setting(const char *key, char *dest, size_t size) {
+    if (!key || !dest || size == 0) return;
+    dest[0] = '\0';
     char path[PATH_MAX];
     tb_receiver_settings_path(path, sizeof(path));
     if (!path[0]) return;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return;
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    char quoted[64];
+    snprintf(quoted, sizeof(quoted), "\"%s\"", key);
+    const char *pos = strstr(buf, quoted);
+    if (!pos) return;
+    pos = strchr(pos + strlen(quoted), ':');
+    if (!pos) return;
+    pos = strchr(pos, '"');
+    if (!pos) return;
+    pos++;
+    size_t i = 0;
+    while (*pos && *pos != '"' && i + 1 < size) dest[i++] = *pos++;
+    dest[i] = '\0';
+}
 
+static void tb_receiver_write_settings(const char *language_pref, const char *listen_interface) {
+    if (!tb_receiver_is_valid_language_pref(language_pref)) language_pref = "auto";
+    if (!tb_receiver_is_valid_ifname(listen_interface)) listen_interface = "";
+    tb_receiver_ensure_settings_dir();
+    char path[PATH_MAX];
+    tb_receiver_settings_path(path, sizeof(path));
+    if (!path[0]) return;
     FILE *fp = fopen(path, "wb");
     if (!fp) return;
-    fprintf(fp, "{\n  \"language\": \"%s\"\n}\n", language_pref);
+    fprintf(fp, "{\n  \"language\": \"%s\",\n  \"listenInterface\": \"%s\"\n}\n",
+            language_pref, listen_interface);
     fclose(fp);
+}
+
+/* BSD interface names only (en4, bridge0, ...): letters and digits. */
+static int tb_receiver_is_valid_ifname(const char *name) {
+    if (!name || name[0] == '\0' || strlen(name) >= IFNAMSIZ_TB) return 0;
+    for (const char *c = name; *c; c++) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9'))) return 0;
+    }
+    return 1;
+}
+
+/* When listening on one interface, keep only that interface's address in the
+ * detected addresses, so the idle screen, Bonjour and the sender only ever see
+ * an address that can actually be reached. Buffers are 64 bytes. */
+static void tb_receiver_filter_ips_for_listen_interface(const char *listen_interface,
+                                                         char *tb_ip, char *usb_ip, char *net_ip,
+                                                         char *ethernet_ip, char *wifi_ip) {
+    if (!listen_interface || listen_interface[0] == '\0') return;
+    char ip[64];
+    if (tb_net_get_interface_ipv4(listen_interface, ip, sizeof(ip)) != 0) ip[0] = '\0';
+    char *fields[] = { tb_ip, usb_ip, net_ip, ethernet_ip, wifi_ip };
+    int kept = 0;
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        if (ip[0] != '\0' && strcmp(fields[i], ip) == 0) kept = 1;
+        else fields[i][0] = '\0';
+    }
+    /* An interface none of the detectors classifies still gets advertised. */
+    if (ip[0] != '\0' && !kept) snprintf(net_ip, 64, "%s", ip);
+}
+
+static void tb_receiver_refresh_listen_text(struct app *a) {
+    if (!a) return;
+    if (a->listen_interface[0] == '\0') {
+        tb_copy_i18n(a->listen_text, sizeof(a->listen_text), "receiver.listen.all");
+        return;
+    }
+    if (a->server_fd < 0) {
+        snprintf(a->listen_text, sizeof(a->listen_text), "%s · %s",
+                 a->listen_interface, tb_i18n_get("receiver.listen.unavailable"));
+        return;
+    }
+    char ip[64];
+    if (tb_net_get_interface_ipv4(a->listen_interface, ip, sizeof(ip)) == 0) {
+        snprintf(a->listen_text, sizeof(a->listen_text), "%s · %s", a->listen_interface, ip);
+    } else {
+        snprintf(a->listen_text, sizeof(a->listen_text), "%s · %s",
+                 a->listen_interface, tb_i18n_get("receiver.listen.no_address"));
+    }
+}
+
+static void tb_receiver_open_listener(struct app *a) {
+    if (!a) return;
+    if (a->server_fd >= 0) {
+        close(a->server_fd);
+        a->server_fd = -1;
+    }
+    a->server_fd = tb_net_listen_on(TB_PORT, a->listen_interface);
+    if (a->server_fd >= 0) {
+        fprintf(stderr, "[net] listening on TCP port %d (%s)\n", TB_PORT,
+                a->listen_interface[0] ? a->listen_interface : "all interfaces");
+    }
+    tb_receiver_refresh_listen_text(a);
+}
+
+/* I on the idle screen: all interfaces -> each interface with an IPv4
+ * address -> all interfaces. Only while no sender is connected. */
+static void tb_receiver_cycle_listen_interface(struct app *a) {
+    if (!a || a->client_fd >= 0) return;
+    char names[16][IFNAMSIZ_TB];
+    const int count = tb_net_list_ipv4_interfaces(names, 16);
+    const char *next = "";
+    if (a->listen_interface[0] == '\0') {
+        if (count > 0) next = names[0];
+    } else {
+        for (int i = 0; i < count; i++) {
+            if (strcmp(names[i], a->listen_interface) == 0) {
+                next = (i + 1 < count) ? names[i + 1] : "";
+                break;
+            }
+        }
+    }
+    snprintf(a->listen_interface, sizeof(a->listen_interface), "%s", next);
+    char language_pref[8];
+    tb_receiver_load_language_preference(language_pref, sizeof(language_pref));
+    tb_receiver_write_settings(language_pref, a->listen_interface);
+    tb_receiver_open_listener(a);
+    a->last_ip_check_ms = 0;  /* re-filter addresses and republish Bonjour now */
+    a->force_ip_refresh = 1;
 }
 
 static const char *tb_receiver_language_display_name(const char *language_code) {
@@ -448,6 +578,7 @@ static void tb_refresh_idle_localized_strings(struct app *a) {
     tb_copy_i18n(a->sender_text, sizeof(a->sender_text), "receiver.status.waiting");
     tb_copy_i18n(a->mode_text, sizeof(a->mode_text), "receiver.mode.default");
     tb_receiver_refresh_permissions_text(a);
+    tb_receiver_refresh_listen_text(a);
     if (a->ip_text[0] == '\0') {
         tb_copy_i18n(a->ip_text, sizeof(a->ip_text), "receiver.network.not_detected");
     }
@@ -642,6 +773,13 @@ static void on_bonjour_register(DNSServiceRef sdRef,
 static void bonjour_update(struct app *a, uint16_t port) {
     bonjour_deinit(a);
 
+    uint32_t interface_index = 0;  /* 0 = every interface */
+    if (a->listen_interface[0] != '\0') {
+        if (a->server_fd < 0) return;  /* not listening: do not advertise */
+        interface_index = if_nametoindex(a->listen_interface);
+        if (interface_index == 0) return;
+    }
+
     if (a->ip_text[0] == '\0' || strcmp(a->ip_text, tb_i18n_get("receiver.network.not_detected")) == 0) return;
 
     TXTRecordRef txt;
@@ -685,7 +823,7 @@ static void bonjour_update(struct app *a, uint16_t port) {
     DNSServiceErrorType err = DNSServiceRegister(
         &a->bonjour_ref,
         0,
-        0,
+        interface_index,
         a->bonjour_name,
         "_targetbridge._tcp",
         "local.",
@@ -2047,6 +2185,9 @@ int main(int argc, char **argv) {
 
     char startup_language_pref[8];
     tb_receiver_load_language_preference(startup_language_pref, sizeof(startup_language_pref));
+    char startup_listen_interface[IFNAMSIZ_TB];
+    tb_receiver_read_setting("listenInterface", startup_listen_interface, sizeof(startup_listen_interface));
+    if (!tb_receiver_is_valid_ifname(startup_listen_interface)) startup_listen_interface[0] = '\0';
     if (strcmp(startup_language_pref, "auto") != 0) {
         tb_i18n_set_runtime_language(startup_language_pref);
     }
@@ -2083,11 +2224,17 @@ int main(int argc, char **argv) {
         printf("TBReceiver: Wi-Fi IP = %s\n", wifi_ip);
     }
     printf("TBReceiver: listening on TCP port %d\n", TB_PORT);
+    if (startup_listen_interface[0] != '\0') {
+        printf("TBReceiver: accepting connections only on %s\n", startup_listen_interface);
+        tb_receiver_filter_ips_for_listen_interface(startup_listen_interface,
+                                                    tb_ip, usb_ip, net_ip, ethernet_ip, wifi_ip);
+    }
 
     struct app a;
     memset(&a, 0, sizeof(a));
     a.server_fd = -1;
     a.client_fd = -1;
+    snprintf(a.listen_interface, sizeof(a.listen_interface), "%s", startup_listen_interface);
     if (tb_receiver_load_or_create_id(a.receiver_id, sizeof(a.receiver_id),
                                      CFSTR("com.targetbridge.receiver")) == 0) {
         fprintf(stderr, "[identity] receiver ID ready\n");
@@ -2137,6 +2284,11 @@ int main(int argc, char **argv) {
     } else {
         tb_copy_i18n(a.panel_text, sizeof(a.panel_text), "receiver.panel.default");
     }
+    tb_receiver_open_listener(&a);
+    if (a.server_fd < 0 && a.listen_interface[0] == '\0') {
+        fprintf(stderr, "tb_net_listen failed\n");
+        return 1;
+    }
     bonjour_update(&a, TB_PORT);
 
     a.dec = tb_dec_create(on_frame, &a);
@@ -2145,8 +2297,6 @@ int main(int argc, char **argv) {
 
     tb_parser_init(&a.parser, on_packet, &a);
 
-    a.server_fd = tb_net_listen(TB_PORT);
-    if (a.server_fd < 0) { fprintf(stderr, "tb_net_listen failed\n"); return 1; }
 
     a.last_fps_tick_ms = now_ms();
     a.last_ip_check_ms = 0;
@@ -2158,6 +2308,9 @@ int main(int argc, char **argv) {
         if (disp_actions & TB_DISP_ACTION_QUIT) break;
         if ((disp_actions & TB_DISP_ACTION_CYCLE_LANGUAGE) && a.client_fd < 0) {
             tb_receiver_cycle_language_preference(&a);
+        }
+        if ((disp_actions & TB_DISP_ACTION_CYCLE_LISTEN_INTERFACE) && a.client_fd < 0) {
+            tb_receiver_cycle_listen_interface(&a);
         }
 
         uint64_t t = now_ms();
@@ -2174,6 +2327,17 @@ int main(int argc, char **argv) {
             (void)tb_net_get_lan_ip(refreshed_net_ip, sizeof(refreshed_net_ip));
             (void)tb_net_get_ethernet_ip(refreshed_ethernet_ip, sizeof(refreshed_ethernet_ip));
             (void)tb_net_get_wifi_ip(refreshed_wifi_ip, sizeof(refreshed_wifi_ip));
+            tb_receiver_filter_ips_for_listen_interface(a.listen_interface,
+                                                        refreshed_tb_ip, refreshed_usb_ip, refreshed_net_ip,
+                                                        refreshed_ethernet_ip, refreshed_wifi_ip);
+            if (a.listen_interface[0] != '\0') {
+                /* The chosen interface may appear later (cable plugged in). */
+                if (a.server_fd < 0 && a.client_fd < 0) {
+                    tb_receiver_open_listener(&a);
+                    if (a.server_fd >= 0) a.force_ip_refresh = 1;
+                }
+                tb_receiver_refresh_listen_text(&a);
+            }
 
             const int have_refreshed_ip =
                 refreshed_tb_ip[0] || refreshed_usb_ip[0] || refreshed_net_ip[0];
@@ -2181,12 +2345,14 @@ int main(int argc, char **argv) {
                                      : (refreshed_usb_ip[0] ? refreshed_usb_ip
                                       : (refreshed_net_ip[0] ? refreshed_net_ip
                                       : tb_i18n_get("receiver.network.not_detected")));
-            if (strcmp(a.tb_ip_text, refreshed_tb_ip) != 0 ||
+            if (a.force_ip_refresh ||
+                strcmp(a.tb_ip_text, refreshed_tb_ip) != 0 ||
                 strcmp(a.usb_ip_text, refreshed_usb_ip) != 0 ||
                 strcmp(a.net_ip_text, refreshed_net_ip) != 0 ||
                 strcmp(a.ethernet_ip_text, refreshed_ethernet_ip) != 0 ||
                 strcmp(a.wifi_ip_text, refreshed_wifi_ip) != 0 ||
                 strcmp(a.ip_text, preferred_ip) != 0) {
+                a.force_ip_refresh = 0;
                 snprintf(a.tb_ip_text, sizeof(a.tb_ip_text), "%s", refreshed_tb_ip);
                 snprintf(a.usb_ip_text, sizeof(a.usb_ip_text), "%s", refreshed_usb_ip);
                 snprintf(a.net_ip_text, sizeof(a.net_ip_text), "%s", refreshed_net_ip);
@@ -2215,7 +2381,13 @@ int main(int argc, char **argv) {
 
         /* Accept new client */
         if (a.client_fd < 0) {
-            int c = tb_net_accept(a.server_fd);
+            int c = a.server_fd >= 0 ? tb_net_accept(a.server_fd) : -1;
+            if (c >= 0 && a.listen_interface[0] != '\0' &&
+                !tb_net_socket_is_on_interface(c, a.listen_interface)) {
+                fprintf(stderr, "[net] rejected a connection that did not arrive on %s\n", a.listen_interface);
+                close(c);
+                c = -1;
+            }
             if (c >= 0) {
                 a.client_fd = c;
                 a.have_video_frame = 0;
@@ -2288,7 +2460,7 @@ int main(int argc, char **argv) {
             /* No client, or a connection that hasn't started a real streaming
              * session (e.g. a transient UI-language push during discovery):
              * stay on the windowed waiting screen, don't flash fullscreen. */
-            tb_disp_render_status(a.disp, a.display_host, a.status_text, a.sender_text, a.panel_text, a.mode_text, a.language_text, a.permissions_text);
+            tb_disp_render_status(a.disp, a.display_host, a.status_text, a.sender_text, a.panel_text, a.mode_text, a.language_text, a.listen_text, a.permissions_text);
         } else if (!a.have_video_frame) {
             tb_disp_render_connecting(a.disp);
         }
