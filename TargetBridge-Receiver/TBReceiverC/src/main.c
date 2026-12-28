@@ -161,6 +161,10 @@ static void tb_receiver_input_log(const char *fmt, ...) {
     if (!home || !*home) return;
 
     char dir[PATH_MAX];
+    /* mkdir creates one level only; the receiver's folder exists only once
+     * settings have been saved, so create it first or nothing is logged. */
+    snprintf(dir, sizeof(dir), "%s/Library/Application Support/TargetBridge Receiver", home);
+    mkdir(dir, 0755);
     snprintf(dir, sizeof(dir), "%s/Library/Application Support/TargetBridge Receiver/Logs", home);
     mkdir(dir, 0755);
 
