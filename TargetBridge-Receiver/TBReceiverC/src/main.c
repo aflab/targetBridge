@@ -210,6 +210,7 @@ static void tb_receiver_refresh_permissions_text(struct app *a);
 static void tb_receiver_poll_permissions(struct app *a);
 static int tb_receiver_input_monitoring_trusted(void);
 static int tb_receiver_accessibility_trusted(void);
+static void tb_receiver_request_input_permissions_once(void);
 static void send_receiver_info(struct app *a);
 static void tb_receiver_apply_input_event(const uint8_t *payload, size_t len);
 static void tb_receiver_apply_input_control_mode(struct app *a, const uint8_t *payload, size_t len);
@@ -1816,8 +1817,8 @@ static void tb_receiver_stop_input_tap(struct app *a) {
 /* macOS lists an app under Input Monitoring / Accessibility only after it has
  * asked. The receiver used to check (CGPreflightListenEventAccess,
  * AXIsProcessTrusted) without ever asking, so it never appeared in either
- * list and silently fell back to window-only input. Ask once per launch, the
- * first time receiverMaster needs the permission. */
+ * list and silently fell back to window-only input. Ask once per launch: at
+ * startup, and again when receiverMaster needs it if startup did not run. */
 static void tb_receiver_request_input_permissions_once(void) {
     static int requested = 0;
     if (requested) return;
@@ -2149,6 +2150,12 @@ int main(int argc, char **argv) {
 
     a.disp = tb_disp_create(fullscreen);
     if (!a.disp) { fprintf(stderr, "tb_disp_create failed\n"); return 1; }
+
+    /* Ask for Input Monitoring / Accessibility now, while the receiver is an
+     * idle window. During a session it covers the monitor with a fullscreen
+     * shield above pop-up level, which hides the system permission prompts,
+     * and macOS shows each prompt only once. */
+    tb_receiver_request_input_permissions_once();
 
     /* SDL starts with screen-saver inhibition enabled. A Receiver that has not
      * accepted a client yet never reaches close_client(), so release the
