@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import IOKit
 import Network
 import os
 import SystemConfiguration
@@ -163,16 +164,57 @@ enum TBConnectionDiagnostics {
         return octets
     }
 
+    /// BSD names of raw Thunderbolt IP ports (e.g. "Thunderbolt 1" = en1).
+    /// SystemConfiguration reports these as plain Ethernet, so ask IOKit: the
+    /// IOEthernetInterface of a Thunderbolt port sits under AppleThunderboltIPPort.
+    /// Such a port can carry a direct link without being a member of bridgeX,
+    /// often with a manually assigned private IPv4 address.
+    static func thunderboltPortBSDNames() -> Set<String> {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(
+            kIOMainPortDefault,
+            IOServiceMatching("IOEthernetInterface"),
+            &iterator
+        ) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+
+        var names = Set<String>()
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(service, kIOServicePlane, &parent) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(parent) }
+            guard IOObjectConformsTo(parent, "AppleThunderboltIPPort") != 0,
+                  let bsdName = IORegistryEntryCreateCFProperty(
+                      service, "BSD Name" as CFString, kCFAllocatorDefault, 0
+                  )?.takeRetainedValue() as? String
+            else { continue }
+            names.insert(bsdName)
+        }
+        return names
+    }
+
+    /// True for an interface that is a Thunderbolt link: a Thunderbolt Bridge
+    /// (bridgeX, link-local) or a raw Thunderbolt IP port carrying a
+    /// link-local or private IPv4 address.
+    static func isThunderboltInterface(name: String, ip: String, thunderboltPorts: Set<String>) -> Bool {
+        if name.hasPrefix("bridge") { return isIPv4LinkLocal(ip) }
+        return thunderboltPorts.contains(name) && (isIPv4LinkLocal(ip) || isPrivateIPv4(ip))
+    }
+
     /// Maps BSD interface names to their physical role using SystemConfiguration.
     /// This avoids assuming that Wi-Fi is always en0/en1, which changes between Macs.
     static func hardwarePathKinds() -> [String: TBConnectionPathKind] {
-        guard let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return [:] }
+        let thunderboltPorts = thunderboltPortBSDNames()
         var result: [String: TBConnectionPathKind] = [:]
+        for name in thunderboltPorts { result[name] = .thunderbolt }
+        guard let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return result }
         for interface in all {
             guard let bsdNameValue = SCNetworkInterfaceGetBSDName(interface),
                   let type = SCNetworkInterfaceGetInterfaceType(interface)
             else { continue }
             let bsdName = bsdNameValue as String
+            if thunderboltPorts.contains(bsdName) { continue }
             if CFEqual(type, kSCNetworkInterfaceTypeIEEE80211) {
                 result[bsdName] = .wifi
             } else if CFEqual(type, kSCNetworkInterfaceTypeEthernet) {
@@ -187,6 +229,10 @@ enum TBConnectionDiagnostics {
         hardwareKinds: [String: TBConnectionPathKind]
     ) -> TBConnectionPathKind? {
         if interface.name.hasPrefix("bridge"), isIPv4LinkLocal(interface.ip) {
+            return .thunderbolt
+        }
+        if hardwareKinds[interface.name] == .thunderbolt,
+           isIPv4LinkLocal(interface.ip) || isPrivateIPv4(interface.ip) {
             return .thunderbolt
         }
         if isDirectLinkInterface(name: interface.name, ip: interface.ip) {
@@ -234,16 +280,24 @@ enum TBConnectionDiagnostics {
             }
 
             let addressPool: [String]
-            if kind == .thunderbolt || kind == .usb {
+            if (kind == .thunderbolt || kind == .usb), isIPv4LinkLocal(interface.ip) {
                 addressPool = uniqueIPv4Addresses([explicitIP] + allReceiverIPs.filter(isIPv4LinkLocal))
             } else {
                 let privateAddresses = allReceiverIPs.filter(isPrivateIPv4)
                 let sameSubnet = privateAddresses.filter { likelySameIPv4Subnet(interface.ip, $0) }
-                // Prefer a same-/24 endpoint. If Bonjour only exposes a different
-                // subnet, retain it as a probe candidate so routed LANs still work.
-                addressPool = uniqueIPv4Addresses(
-                    [explicitIP] + (sameSubnet.isEmpty ? privateAddresses : sameSubnet)
-                )
+                if kind == .thunderbolt {
+                    // A Thunderbolt port with a static private address is a
+                    // point-to-point cable: only a same-subnet peer can answer.
+                    addressPool = uniqueIPv4Addresses(
+                        [explicitIP].filter { likelySameIPv4Subnet(interface.ip, $0) } + sameSubnet
+                    )
+                } else {
+                    // Prefer a same-/24 endpoint. If Bonjour only exposes a different
+                    // subnet, retain it as a probe candidate so routed LANs still work.
+                    addressPool = uniqueIPv4Addresses(
+                        [explicitIP] + (sameSubnet.isEmpty ? privateAddresses : sameSubnet)
+                    )
+                }
             }
 
             for receiverIP in addressPool where receiverIP != interface.ip {
@@ -389,7 +443,7 @@ enum TBConnectionDiagnostics {
         return result
     }
 
-    private static func likelySameIPv4Subnet(_ lhs: String, _ rhs: String) -> Bool {
+    static func likelySameIPv4Subnet(_ lhs: String, _ rhs: String) -> Bool {
         guard let left = ipv4Octets(lhs), let right = ipv4Octets(rhs) else { return false }
         return left[0] == right[0] && left[1] == right[1] && left[2] == right[2]
     }

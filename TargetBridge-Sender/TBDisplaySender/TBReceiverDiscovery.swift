@@ -95,6 +95,14 @@ struct TBDiscoveredReceiver: Identifiable, Equatable {
     func ip(for transportKind: TBTransportKind, localInterfaceIP: String = "") -> String {
         switch transportKind {
         case .thunderboltBridge:
+            // A raw Thunderbolt port with a static private address (e.g. en4 =
+            // 192.168.3.1) reaches the receiver at its same-subnet address, which
+            // older receivers advertise as Ethernet/network rather than TB.
+            if TBConnectionDiagnostics.isPrivateIPv4(localInterfaceIP) {
+                let sameSubnet = ([thunderboltIP, ethernetIP, networkIP, preferredIP] + resolvedIPv4Addresses)
+                    .first { $0 != localInterfaceIP && TBConnectionDiagnostics.likelySameIPv4Subnet(localInterfaceIP, $0) }
+                if let sameSubnet { return sameSubnet }
+            }
             return !thunderboltIP.isEmpty ? thunderboltIP : preferredIP
         case .networkLink:
             if localInterfaceIP.hasPrefix("169.254."), !usbIP.isEmpty {

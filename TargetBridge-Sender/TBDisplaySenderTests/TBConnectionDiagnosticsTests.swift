@@ -172,6 +172,49 @@ final class TBConnectionDiagnosticsTests: XCTestCase {
         )
     }
 
+    /// A raw Thunderbolt IP port (enX under AppleThunderboltIPPort) with a
+    /// static private address is a Thunderbolt link even without bridgeX.
+    func testRawThunderboltPortWithStaticPrivateAddressIsThunderbolt() {
+        let receiver = TBDiscoveredReceiver(
+            serviceName: "TargetBridge iMac",
+            receiverName: "iMac",
+            preferredIP: "192.168.178.101",
+            thunderboltIP: "",
+            usbIP: "",
+            networkIP: "192.168.178.101",
+            ethernetIP: "192.168.3.2",
+            wifiIP: "192.168.178.101",
+            resolvedIPv4Addresses: ["192.168.3.2", "192.168.178.101"],
+            panelSummary: "iMac 4K",
+            version: "3.6.1",
+            supportsHEVCDecode: true,
+            hostName: "iMac.local."
+        )
+        let hardwareKinds: [String: TBConnectionPathKind] = ["en4": .thunderbolt, "en0": .wifi]
+        XCTAssertEqual(
+            TBConnectionDiagnostics.pathKind(for: Interface(name: "en4", ip: "192.168.3.1"), hardwareKinds: hardwareKinds),
+            .thunderbolt
+        )
+        XCTAssertEqual(
+            TBConnectionDiagnostics.pathKind(for: Interface(name: "en4", ip: "169.254.7.1"), hardwareKinds: hardwareKinds),
+            .thunderbolt
+        )
+
+        let candidates = TBConnectionDiagnostics.connectionCandidates(
+            receiver: receiver,
+            interfaces: [Interface(name: "en4", ip: "192.168.3.1"), Interface(name: "en0", ip: "192.168.178.93")],
+            hardwareKinds: hardwareKinds
+        )
+        let thunderbolt = candidates.filter { $0.kind == .thunderbolt }
+        XCTAssertEqual(thunderbolt.map(\.receiverIP), ["192.168.3.2"])
+        XCTAssertEqual(thunderbolt.first?.localInterfaceName, "en4")
+
+        XCTAssertEqual(receiver.ip(for: .thunderboltBridge, localInterfaceIP: "192.168.3.1"), "192.168.3.2")
+        XCTAssertTrue(TBConnectionDiagnostics.isThunderboltInterface(name: "en4", ip: "192.168.3.1", thunderboltPorts: ["en4"]))
+        XCTAssertFalse(TBConnectionDiagnostics.isThunderboltInterface(name: "en0", ip: "192.168.3.1", thunderboltPorts: ["en4"]))
+        XCTAssertFalse(TBConnectionDiagnostics.isThunderboltInterface(name: "bridge0", ip: "192.168.3.1", thunderboltPorts: []))
+    }
+
     func testCandidateDiscoverySeparatesThunderboltUSBEthernetAndWiFi() {
         let receiver = TBDiscoveredReceiver(
             serviceName: "TargetBridge iMac",

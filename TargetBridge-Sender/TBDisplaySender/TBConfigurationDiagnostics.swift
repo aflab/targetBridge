@@ -31,6 +31,8 @@ struct TBConfigurationDiagnosticSnapshot {
     var receiverInputMonitoringGranted: Bool?
     var requiresReceiverAccessibility: Bool
     var receiverAccessibilityGranted: Bool?
+    /// The local interface is a raw Thunderbolt IP port (enX), not bridgeX.
+    var localInterfaceIsThunderboltPort: Bool = false
 }
 
 enum TBConfigurationDiagnostics {
@@ -50,7 +52,7 @@ enum TBConfigurationDiagnostics {
         guard let interface = snapshot.localInterfaceName, !interface.isEmpty else {
             return check("local_link", .attention, "sender.diagnostics.local_link", "sender.diagnostics.local_link_missing")
         }
-        let isBridge = interface.lowercased().hasPrefix("bridge")
+        let isBridge = interface.lowercased().hasPrefix("bridge") || snapshot.localInterfaceIsThunderboltPort
         let state: TBConfigurationCheckState = snapshot.transportIsThunderbolt && !isBridge ? .attention : .passed
         let detail = snapshot.transportIsThunderbolt
             ? (isBridge ? "sender.diagnostics.thunderbolt_link_ready" : "sender.diagnostics.thunderbolt_link_unexpected")

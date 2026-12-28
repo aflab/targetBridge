@@ -255,10 +255,11 @@ final class TBDisplaySenderService: ObservableObject {
     func configurationChecks(for session: TBDisplaySenderSession) -> [TBConfigurationCheck] {
         let interfaces = TBConnectionDiagnostics.currentIPv4Interfaces()
         let role = session.inputControlRole
+        let localInterfaceName = TBConnectionDiagnostics.interfaceName(forLocalIP: session.localInterfaceIP, in: interfaces)
         let snapshot = TBConfigurationDiagnosticSnapshot(
             hasScreenRecording: CGPreflightScreenCaptureAccess(),
             transportIsThunderbolt: session.transportKind == .thunderboltBridge,
-            localInterfaceName: TBConnectionDiagnostics.interfaceName(forLocalIP: session.localInterfaceIP, in: interfaces),
+            localInterfaceName: localInterfaceName,
             receiverAddress: session.receiverIP.trimmingCharacters(in: .whitespacesAndNewlines),
             receiverProfileAvailable: session.receiverSupportsHEVCDecodeHint != nil,
             receiverSupportsHEVC: session.receiverSupportsHEVCDecodeHint,
@@ -273,7 +274,10 @@ final class TBDisplaySenderService: ObservableObject {
             requiresReceiverInputMonitoring: role == .receiverMaster,
             receiverInputMonitoringGranted: session.receiverInputMonitoringTrustedHint,
             requiresReceiverAccessibility: role == .senderMaster,
-            receiverAccessibilityGranted: session.receiverAccessibilityTrustedHint
+            receiverAccessibilityGranted: session.receiverAccessibilityTrustedHint,
+            localInterfaceIsThunderboltPort: localInterfaceName.map {
+                TBConnectionDiagnostics.thunderboltPortBSDNames().contains($0)
+            } ?? false
         )
         return TBConfigurationDiagnostics.checks(for: snapshot)
     }
@@ -524,15 +528,15 @@ final class TBDisplaySenderService: ObservableObject {
     func applyDiscoveredReceiver(_ receiver: TBDiscoveredReceiver, to session: TBDisplaySenderSession) {
         migrateReceiverPreferences(for: receiver)
         session.selectedReceiverID = receiver.stableIdentity
-        session.receiverIP = receiver.ip(for: session.transportKind)
-        session.receiverSupportsHEVCDecodeHint = receiver.supportsHEVCDecode
-        session.receiverSupportsHEVCSoftwareDecodeHint = receiver.supportsHEVCSoftwareDecode
-        restoreCodecPreference(for: receiver, to: session, defaultToAutomatic: true)
         if session.localInterfaceIP.isEmpty {
             session.localInterfaceIP = suggestedInterfaceForNewSession(transportKind: session.transportKind)?.ip
                 ?? availableInterfaces(for: session.transportKind).first?.ip
                 ?? ""
         }
+        session.receiverIP = receiver.ip(for: session.transportKind, localInterfaceIP: session.localInterfaceIP)
+        session.receiverSupportsHEVCDecodeHint = receiver.supportsHEVCDecode
+        session.receiverSupportsHEVCSoftwareDecodeHint = receiver.supportsHEVCSoftwareDecode
+        restoreCodecPreference(for: receiver, to: session, defaultToAutomatic: true)
         restoreDisplayProfile(for: session)
         objectWillChange.send()
     }
@@ -553,7 +557,7 @@ final class TBDisplaySenderService: ObservableObject {
 
             migrateReceiverPreferences(for: receiver)
             session.selectedReceiverID = receiver.stableIdentity
-            session.receiverIP = receiver.ip(for: session.transportKind)
+            session.receiverIP = receiver.ip(for: session.transportKind, localInterfaceIP: session.localInterfaceIP)
             session.receiverSupportsHEVCDecodeHint = receiver.supportsHEVCDecode
             session.receiverSupportsHEVCSoftwareDecodeHint = receiver.supportsHEVCSoftwareDecode
             restoreCodecPreference(for: receiver, to: session, defaultToAutomatic: false)
@@ -680,7 +684,7 @@ final class TBDisplaySenderService: ObservableObject {
         if let receiver = discoveredReceivers.first(where: {
             $0.matchesPersistedIdentity(session.selectedReceiverID)
         }) {
-            session.receiverIP = receiver.ip(for: session.transportKind)
+            session.receiverIP = receiver.ip(for: session.transportKind, localInterfaceIP: session.localInterfaceIP)
         }
         objectWillChange.send()
     }
@@ -945,6 +949,7 @@ final class TBDisplaySenderService: ObservableObject {
         guard getifaddrs(&ifaddr) == 0 else { return [] }
         defer { freeifaddrs(ifaddr) }
 
+        let thunderboltPorts = TBConnectionDiagnostics.thunderboltPortBSDNames()
         var interfaces: [TBLocalLinkInterface] = []
         var pointer = ifaddr
         while let iface = pointer {
@@ -966,7 +971,7 @@ final class TBDisplaySenderService: ObservableObject {
                 NI_NUMERICHOST
             ) == 0 else { continue }
             let ip = String(cString: buffer)
-            if name.hasPrefix("bridge"), ip.hasPrefix("169.254.") {
+            if TBConnectionDiagnostics.isThunderboltInterface(name: name, ip: ip, thunderboltPorts: thunderboltPorts) {
                 interfaces.append(TBLocalLinkInterface(name: name, ip: ip, transportKind: .thunderboltBridge))
                 continue
             }
