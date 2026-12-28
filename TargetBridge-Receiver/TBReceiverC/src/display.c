@@ -1420,7 +1420,18 @@ static void tb_disp_set_connecting_state(struct tb_display *d, int connecting) {
 
 void tb_disp_set_input_capture_active(struct tb_display *d, int active) {
     if (!d) return;
+    const int was_active = d->input_capture_active;
     d->input_capture_active = active ? 1 : 0;
+    /* Window-only capture (the fallback when Input Monitoring is missing)
+     * used to hide the receiver's pointer without locking it. The hidden
+     * pointer kept moving and stopped at the receiver screen's edges, so
+     * motion stopped too and the sender's cursor hit an invisible line
+     * wherever the two pointers were out of step. Relative mode keeps the
+     * pointer in place and reports unbounded deltas; SDL still tracks a
+     * window-clamped position, so left/right edge switching keeps working. */
+    if (d->input_capture_active != was_active) {
+        SDL_SetRelativeMouseMode(d->input_capture_active ? SDL_TRUE : SDL_FALSE);
+    }
     tb_disp_refresh_window_mode(d);
 }
 
