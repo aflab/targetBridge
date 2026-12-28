@@ -176,13 +176,31 @@ final class TBDisplaySenderService: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    /// Quits, then relaunches once this process has exited, so two instances
+    /// never run at once (they would share sessions, the virtual display and
+    /// the receiver connection). A detached shell waits on our PID and then
+    /// opens the bundle; it is reparented to launchd when we exit.
     func restartAfterPermissionChange() {
-        let appURL = URL(fileURLWithPath: Bundle.main.bundlePath)
-        NSWorkspace.shared.openApplication(at: appURL, configuration: .init()) { _, error in
-            guard error == nil else { return }
-            DispatchQueue.main.async {
-                NSApp.terminate(nil)
-            }
+        let relauncher = Process()
+        relauncher.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relauncher.arguments = [
+            "-c",
+            "while /bin/kill -0 \"$0\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$1\"",
+            String(ProcessInfo.processInfo.processIdentifier),
+            Bundle.main.bundlePath,
+        ]
+        do {
+            try relauncher.run()
+        } catch {
+            NSLog("TargetBridge: unable to schedule relaunch: \(error.localizedDescription)")
+            return
+        }
+        // Normal quit path: stops sessions and notifies the receiver first.
+        quitAfterUserRequest()
+        // The user asked for a restart: if termination is still pending,
+        // exit so the relauncher can start the new instance.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+            Darwin.exit(EXIT_SUCCESS)
         }
     }
 
