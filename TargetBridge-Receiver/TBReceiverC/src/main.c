@@ -1813,9 +1813,35 @@ static void tb_receiver_stop_input_tap(struct app *a) {
     a->input_tap_consumes_events = 0;
 }
 
+/* macOS lists an app under Input Monitoring / Accessibility only after it has
+ * asked. The receiver used to check (CGPreflightListenEventAccess,
+ * AXIsProcessTrusted) without ever asking, so it never appeared in either
+ * list and silently fell back to window-only input. Ask once per launch, the
+ * first time receiverMaster needs the permission. */
+static void tb_receiver_request_input_permissions_once(void) {
+    static int requested = 0;
+    if (requested) return;
+    requested = 1;
+    if (!tb_receiver_input_monitoring_trusted()) {
+        (void)CGRequestListenEventAccess();
+    }
+    if (!tb_receiver_accessibility_trusted()) {
+        const void *keys[] = { kAXTrustedCheckOptionPrompt };
+        const void *values[] = { kCFBooleanTrue };
+        CFDictionaryRef options = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1,
+                                                     &kCFTypeDictionaryKeyCallBacks,
+                                                     &kCFTypeDictionaryValueCallBacks);
+        if (options) {
+            (void)AXIsProcessTrustedWithOptions(options);
+            CFRelease(options);
+        }
+    }
+}
+
 static void tb_receiver_start_input_tap(struct app *a) {
     if (!a || a->input_tap) return;
 
+    tb_receiver_request_input_permissions_once();
     if (!tb_receiver_input_monitoring_trusted()) {
         return;
     }
