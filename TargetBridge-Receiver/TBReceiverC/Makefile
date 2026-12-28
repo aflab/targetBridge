@@ -39,6 +39,9 @@ OBJC_SRC = src/tb_gesture_bridge.m src/tb_display_tweaks.m
 OBJ = $(C_SRC:.c=.o) $(OBJC_SRC:.m=.o)
 BIN = tbreceiver
 
+# Receiver menu bar: Network Interface menu.
+OBJC_SRC += src/tb_listen_menu.m
+
 all: $(BIN)
 
 $(BIN): $(OBJ)

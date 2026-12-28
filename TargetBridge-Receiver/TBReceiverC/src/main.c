@@ -14,6 +14,7 @@
  */
 
 #include "net.h"
+#include "tb_listen_menu.h"
 #include <net/if.h>
 #include "decoder.h"
 #include "display.h"
@@ -403,6 +404,21 @@ static void tb_receiver_open_listener(struct app *a) {
     tb_receiver_refresh_listen_text(a);
 }
 
+/* Switch to listening on `name` ("" = all), save it and republish. Used by
+ * the Network Interface menu and the I key; only while no sender is
+ * connected, so a running session is never cut off. */
+static void tb_receiver_set_listen_interface(struct app *a, const char *name) {
+    if (!a || a->client_fd >= 0) return;
+    if (!name || !tb_receiver_is_valid_ifname(name)) name = "";
+    snprintf(a->listen_interface, sizeof(a->listen_interface), "%s", name);
+    char language_pref[8];
+    tb_receiver_load_language_preference(language_pref, sizeof(language_pref));
+    tb_receiver_write_settings(language_pref, a->listen_interface);
+    tb_receiver_open_listener(a);
+    a->last_ip_check_ms = 0;  /* re-filter addresses and republish Bonjour now */
+    a->force_ip_refresh = 1;
+}
+
 /* I on the idle screen: all interfaces -> each interface with an IPv4
  * address -> all interfaces. Only while no sender is connected. */
 static void tb_receiver_cycle_listen_interface(struct app *a) {
@@ -420,13 +436,7 @@ static void tb_receiver_cycle_listen_interface(struct app *a) {
             }
         }
     }
-    snprintf(a->listen_interface, sizeof(a->listen_interface), "%s", next);
-    char language_pref[8];
-    tb_receiver_load_language_preference(language_pref, sizeof(language_pref));
-    tb_receiver_write_settings(language_pref, a->listen_interface);
-    tb_receiver_open_listener(a);
-    a->last_ip_check_ms = 0;  /* re-filter addresses and republish Bonjour now */
-    a->force_ip_refresh = 1;
+    tb_receiver_set_listen_interface(a, next);
 }
 
 static const char *tb_receiver_language_display_name(const char *language_code) {
@@ -2284,6 +2294,7 @@ int main(int argc, char **argv) {
     } else {
         tb_copy_i18n(a.panel_text, sizeof(a.panel_text), "receiver.panel.default");
     }
+    tb_listen_menu_install();
     tb_receiver_open_listener(&a);
     if (a.server_fd < 0 && a.listen_interface[0] == '\0') {
         fprintf(stderr, "tb_net_listen failed\n");
@@ -2311,6 +2322,13 @@ int main(int argc, char **argv) {
         }
         if ((disp_actions & TB_DISP_ACTION_CYCLE_LISTEN_INTERFACE) && a.client_fd < 0) {
             tb_receiver_cycle_listen_interface(&a);
+        }
+        {
+            char chosen_interface[IFNAMSIZ_TB];
+            if (tb_listen_menu_take_choice(chosen_interface, sizeof(chosen_interface))) {
+                tb_receiver_set_listen_interface(&a, chosen_interface);
+            }
+            tb_listen_menu_update(a.listen_interface, a.client_fd < 0);
         }
 
         uint64_t t = now_ms();

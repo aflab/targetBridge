@@ -163,6 +163,7 @@
   "receiver.ui.stream_profile": "码流配置",
   "receiver.ui.language": "语言",
   "receiver.ui.listen_interface": "监听接口",
+  "receiver.menu.network_interface": "网络接口",
   "receiver.listen.all": "所有接口",
   "receiver.listen.unavailable": "不可用",
   "receiver.listen.no_address": "无 IPv4 地址",

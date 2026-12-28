@@ -163,6 +163,7 @@
   "receiver.ui.stream_profile": "PROFILO VIDEO",
   "receiver.ui.language": "LINGUA",
   "receiver.ui.listen_interface": "IN ASCOLTO SU",
+  "receiver.menu.network_interface": "Interfaccia di rete",
   "receiver.listen.all": "Tutte le interfacce",
   "receiver.listen.unavailable": "non disponibile",
   "receiver.listen.no_address": "nessun indirizzo IPv4",

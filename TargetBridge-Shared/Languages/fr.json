@@ -163,6 +163,7 @@
   "receiver.ui.stream_profile": "PROFIL DE FLUX",
   "receiver.ui.language": "LANGUE",
   "receiver.ui.listen_interface": "À L’ÉCOUTE SUR",
+  "receiver.menu.network_interface": "Interface réseau",
   "receiver.listen.all": "Toutes les interfaces",
   "receiver.listen.unavailable": "indisponible",
   "receiver.listen.no_address": "aucune adresse IPv4",

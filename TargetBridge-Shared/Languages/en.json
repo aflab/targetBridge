@@ -163,6 +163,7 @@
   "receiver.ui.stream_profile": "STREAM PROFILE",
   "receiver.ui.language": "LANGUAGE",
   "receiver.ui.listen_interface": "LISTENING ON",
+  "receiver.menu.network_interface": "Network Interface",
   "receiver.listen.all": "All interfaces",
   "receiver.listen.unavailable": "not available",
   "receiver.listen.no_address": "no IPv4 address",
