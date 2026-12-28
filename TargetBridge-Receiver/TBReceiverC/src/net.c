@@ -20,6 +20,7 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <SystemConfiguration/SystemConfiguration.h>
+#include <IOKit/IOKitLib.h>
 #endif
 
 /* ---- Parser ----------------------------------------------------------- */
@@ -254,24 +255,74 @@ int tb_net_is_link_local_ipv4(const char *host) {
     return a == 169 && b == 254 && c <= 255 && d <= 255;
 }
 
+/* True when `name` is a raw Thunderbolt IP port (e.g. "Thunderbolt 2" = en4):
+ * its IOEthernetInterface sits under AppleThunderboltIPPort. SystemConfiguration
+ * reports such ports as plain Ethernet, so ask IOKit directly. */
+static int is_thunderbolt_port(const char *name) {
+#if defined(__APPLE__)
+    if (!name || !*name) return 0;
+    io_iterator_t iterator = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault,
+                                     IOServiceMatching("IOEthernetInterface"),
+                                     &iterator) != KERN_SUCCESS) {
+        return 0;
+    }
+    int matched = 0;
+    io_object_t service;
+    while (!matched && (service = IOIteratorNext(iterator)) != 0) {
+        CFTypeRef bsd = IORegistryEntryCreateCFProperty(service, CFSTR("BSD Name"),
+                                                        kCFAllocatorDefault, 0);
+        char bsd_name[IFNAMSIZ] = {0};
+        int name_ok = bsd && CFGetTypeID(bsd) == CFStringGetTypeID() &&
+            CFStringGetCString((CFStringRef)bsd, bsd_name, sizeof(bsd_name), kCFStringEncodingUTF8) &&
+            strcmp(bsd_name, name) == 0;
+        if (bsd) CFRelease(bsd);
+        if (name_ok) {
+            io_registry_entry_t parent = 0;
+            if (IORegistryEntryGetParentEntry(service, kIOServicePlane, &parent) == KERN_SUCCESS) {
+                matched = IOObjectConformsTo(parent, "AppleThunderboltIPPort") ? 1 : 0;
+                IOObjectRelease(parent);
+            }
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+    return matched;
+#else
+    (void)name;
+    return 0;
+#endif
+}
+
+/* Thunderbolt link address: prefer a Thunderbolt Bridge (bridgeX, 169.254.x);
+ * otherwise a raw Thunderbolt port carrying a link-local or private address. */
 int tb_net_get_tb_ip(char *buf, size_t bufsz) {
     struct ifaddrs *ifap = NULL;
+    if (!buf || bufsz == 0) return -1;
+    buf[0] = '\0';
     if (getifaddrs(&ifap) != 0) return -1;
 
     int ret = -1;
-    for (struct ifaddrs *p = ifap; p; p = p->ifa_next) {
-        if (!p->ifa_addr) continue;
-        if (p->ifa_addr->sa_family != AF_INET) continue;
-        if (strncmp(p->ifa_name, "bridge", 6) != 0) continue;
+    for (int pass = 0; pass < 2 && ret != 0; pass++) {
+        for (struct ifaddrs *p = ifap; p; p = p->ifa_next) {
+            if (!p->ifa_addr) continue;
+            if (p->ifa_addr->sa_family != AF_INET) continue;
+            int is_bridge = strncmp(p->ifa_name, "bridge", 6) == 0;
+            if (pass == 0 && !is_bridge) continue;
+            if (pass == 1 && (is_bridge || !is_likely_lan_interface_name(p->ifa_name))) continue;
 
-        char host[NI_MAXHOST];
-        if (getnameinfo(p->ifa_addr, sizeof(struct sockaddr_in),
-                        host, sizeof(host), NULL, 0, NI_NUMERICHOST) == 0) {
-            if (strncmp(host, "169.254.", 8) == 0) {
-                snprintf(buf, bufsz, "%s", host);
-                ret = 0;
-                break;
+            char host[NI_MAXHOST];
+            if (getnameinfo(p->ifa_addr, sizeof(struct sockaddr_in),
+                            host, sizeof(host), NULL, 0, NI_NUMERICHOST) != 0) continue;
+            if (pass == 0) {
+                if (!tb_net_is_link_local_ipv4(host)) continue;
+            } else {
+                if (!tb_net_is_link_local_ipv4(host) && !is_rfc1918_ipv4(host)) continue;
+                if (!is_thunderbolt_port(p->ifa_name)) continue;
             }
+            snprintf(buf, bufsz, "%s", host);
+            ret = 0;
+            break;
         }
     }
     freeifaddrs(ifap);
