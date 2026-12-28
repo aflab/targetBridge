@@ -1,12 +1,10 @@
 # TBReceiver pure-C build (macOS target).
 #
-# Prerequisites on the receiver Mac, from Homebrew or MacPorts:
-#   brew install ffmpeg sdl2 pkgconf dylibbundler
-#   sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
-#
-# Build:
-#   make                                         # Homebrew
-#   PATH=/opt/local/bin:$PATH make PKG=pkg-config  # MacPorts
+# The app is built with ../scripts/build_tbreceiver_c_app.sh, which works with
+# Homebrew or MacPorts (see docs/QuickStart-EN.md). To run make directly:
+#   brew install ffmpeg sdl2 pkgconf                   then: make
+#   sudo port install ffmpeg libsdl2 pkgconfig         then:
+#     PATH=/opt/local/bin:$PATH make PKG=pkg-config
 #
 # Run:
 #   ./tbreceiver              # fullscreen

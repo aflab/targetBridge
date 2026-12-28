@@ -64,7 +64,7 @@ case "$PACKAGE_MANAGER" in
   "")
     echo "No package manager found. Install Homebrew (https://brew.sh) or MacPorts (https://www.macports.org), then:" >&2
     echo "  Homebrew: brew install ffmpeg sdl2 pkgconf dylibbundler" >&2
-    echo "  MacPorts: sudo port install ffmpeg libsdl2 pkgconfig dylibbundler" >&2
+    echo "  MacPorts: sudo port install libsdl2 pkgconfig dylibbundler nasm" >&2
     exit 1
     ;;
   *)
@@ -73,7 +73,30 @@ case "$PACKAGE_MANAGER" in
     ;;
 esac
 export PATH="$PM_PREFIX/bin:$PATH"
-echo "Build dependencies: $PACKAGE_MANAGER ($PM_PREFIX)"
+
+# FFmpeg: "minimal" builds a small static FFmpeg with only what the receiver
+# uses (see build_minimal_ffmpeg.sh); "system" links the package manager's
+# FFmpeg and bundles its libraries. MacPorts' FFmpeg depends on libraries that
+# cannot be bundled, so minimal is the default there.
+FFMPEG_MODE="${TB_FFMPEG:-}"
+if [[ -z "$FFMPEG_MODE" ]]; then
+  if [[ "$PACKAGE_MANAGER" == port ]]; then FFMPEG_MODE=minimal; else FFMPEG_MODE=system; fi
+fi
+case "$FFMPEG_MODE" in
+  system) ;;
+  minimal)
+    if [[ "$PACKAGE_MANAGER" == brew ]]; then
+      INSTALL_HINT="brew install sdl2 pkgconf dylibbundler nasm"
+    else
+      INSTALL_HINT="sudo port install libsdl2 pkgconfig dylibbundler nasm"
+    fi
+    ;;
+  *)
+    echo "TB_FFMPEG must be minimal or system, not '$FFMPEG_MODE'" >&2
+    exit 1
+    ;;
+esac
+echo "Build dependencies: $PACKAGE_MANAGER ($PM_PREFIX), FFmpeg: $FFMPEG_MODE"
 
 if [[ -z "${PKG:-}" ]]; then
   if command -v pkgconf &>/dev/null; then PKG=pkgconf
@@ -85,6 +108,10 @@ if [[ -z "${PKG:-}" ]]; then
   fi
 fi
 export PKG
+if [[ "$FFMPEG_MODE" == minimal ]]; then
+  FFMPEG_PREFIX="$(zsh "$SCRIPT_DIR/build_minimal_ffmpeg.sh")"
+  export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 if ! "$PKG" --exists libavcodec libavutil libswscale sdl2; then
   echo "FFmpeg or SDL2 development files are missing ($PKG cannot find them). Install them with:" >&2
   echo "  $INSTALL_HINT" >&2
@@ -109,6 +136,11 @@ mkdir -p "$BUILD_DIR"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Resources/Languages"
 
+if [[ "$FFMPEG_MODE" == minimal ]] && otool -L "$ROOT/TBReceiverC/tbreceiver" | grep -q -E 'lib(avcodec|avutil|swscale)'; then
+  echo "The receiver linked a shared FFmpeg instead of the minimal static one:" >&2
+  otool -L "$ROOT/TBReceiverC/tbreceiver" | grep -E 'lib(avcodec|avutil|swscale)' >&2
+  exit 1
+fi
 cp "$ROOT/TBReceiverC/tbreceiver" "$APP_DIR/Contents/MacOS/$BIN_NAME"
 chmod +x "$APP_DIR/Contents/MacOS/$BIN_NAME"
 cp "$REPO_ROOT/TargetBridge-Shared/Languages/"*.json "$APP_DIR/Contents/Resources/Languages/"

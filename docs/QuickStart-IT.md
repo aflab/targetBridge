@@ -30,10 +30,10 @@ brew install ffmpeg sdl2 pkgconf dylibbundler
 oppure con [MacPorts](https://www.macports.org) (consigliato sui Mac Intel, dove il supporto di Homebrew si sta riducendo):
 
 ```bash
-sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
+sudo port install libsdl2 pkgconfig dylibbundler nasm
 ```
 
-Lo script di build rileva quale dei due è installato. Per sceglierlo esplicitamente, imposta `TB_PACKAGE_MANAGER=brew` o `TB_PACKAGE_MANAGER=port`.
+Lo script di build rileva quale dei due è installato. Per sceglierlo esplicitamente, imposta `TB_PACKAGE_MANAGER=brew` o `TB_PACKAGE_MANAGER=port`. Con MacPorts lo script scarica e compila un FFmpeg ridotto con i soli decoder H.264/HEVC (qualche minuto, una sola volta), perché l'FFmpeg di MacPorts non può essere incluso nell'app. Imposta `TB_FFMPEG=minimal` o `TB_FFMPEG=system` per sceglierlo esplicitamente.
 
 Poi builda:
 

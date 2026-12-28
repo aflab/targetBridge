@@ -30,10 +30,10 @@ brew install ffmpeg sdl2 pkgconf dylibbundler
 或使用 [MacPorts](https://www.macports.org)（推荐用于 Intel Mac，Homebrew 对其支持正在减少）：
 
 ```bash
-sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
+sudo port install libsdl2 pkgconfig dylibbundler nasm
 ```
 
-构建脚本会自动检测已安装的包管理器。如需手动指定，请设置 `TB_PACKAGE_MANAGER=brew` 或 `TB_PACKAGE_MANAGER=port`。
+构建脚本会自动检测已安装的包管理器。如需手动指定，请设置 `TB_PACKAGE_MANAGER=brew` 或 `TB_PACKAGE_MANAGER=port`。使用 MacPorts 时，脚本会下载并编译一个只包含 H.264/HEVC 解码器的精简 FFmpeg（仅首次需要几分钟），因为 MacPorts 自带的 FFmpeg 无法打包进应用。可设置 `TB_FFMPEG=minimal` 或 `TB_FFMPEG=system` 手动选择。
 
 然后开始构建：
 
