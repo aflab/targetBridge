@@ -118,6 +118,9 @@ cp "$REPO_ROOT/TargetBridge-Shared/Languages/"*.json "$APP_DIR/Contents/Resource
 # through dlopen. dylibbundler cannot discover that dependency, while genuine
 # SDL2 does not need SDL3 at all. Inspect the bundled SDL2 artifact instead of
 # assuming which package was installed on the build Mac.
+# dylibbundler asks on stdin for any library it cannot locate; with its
+# output captured that prompt would be invisible, so stdin is closed and the
+# question ends up in the error log instead of hanging the build.
 mkdir -p "$APP_DIR/Contents/Frameworks"
 BUNDLER_LOG="$(mktemp)"
 if ! dylibbundler -od -b \
@@ -125,7 +128,7 @@ if ! dylibbundler -od -b \
   -d "$APP_DIR/Contents/Frameworks/" \
   -p @executable_path/../Frameworks/ \
   -s "$PM_PREFIX/lib" \
-  >"$BUNDLER_LOG" 2>&1; then
+  </dev/null >"$BUNDLER_LOG" 2>&1; then
   echo "dylibbundler failed to bundle the receiver libraries:" >&2
   tail -20 "$BUNDLER_LOG" >&2
   rm -f "$BUNDLER_LOG"
