@@ -679,6 +679,11 @@ private struct TBDisplaySenderSessionSettingsSheet: View {
                                 .labelsHidden()
                                 .disabled(session.isConnected || session.isStreaming)
                         }
+                        settingRow(muteLocalAudioTitle, details: muteLocalAudioDetails) {
+                            Toggle("", isOn: $service.muteLocalAudioWhileRelaying)
+                                .labelsHidden()
+                                .disabled(!session.audioEnabled)
+                        }
                     }
 
                     if service.inputDockstationAvailable {
@@ -1089,6 +1094,26 @@ private struct TBDisplaySenderSessionSettingsSheet: View {
         case .german: return "Überträgt für diese Sitzung auch den Systemton des Senders an den Empfänger."
         case .french: return "Envoie aussi l’audio système du sender au receiver pour cette session."
         case .chinese: return "同时把发送端的系统声音传到这个会话的接收端。"
+        }
+    }
+
+    private var muteLocalAudioTitle: String {
+        switch service.language {
+        case .italian: return "Silenzia questo Mac durante l'invio audio"
+        case .english: return "Mute this Mac while sending audio"
+        case .german: return "Diesen Mac beim Senden von Audio stummschalten"
+        case .french: return "Couper le son de ce Mac pendant l’envoi audio"
+        case .chinese: return "发送音频时将此 Mac 静音"
+        }
+    }
+
+    private var muteLocalAudioDetails: String {
+        switch service.language {
+        case .italian: return "L'audio si sente solo sul Receiver, il cui volume si regola dalla sua tastiera. Il volume di questo Mac viene ripristinato alla fine della sessione."
+        case .english: return "Sound plays only on the receiver, whose keyboard controls its volume. This Mac’s sound is restored when the session ends."
+        case .german: return "Der Ton läuft nur auf dem Empfänger, dessen Lautstärke über seine Tastatur geregelt wird. Der Ton dieses Macs wird am Ende der Sitzung wiederhergestellt."
+        case .french: return "Le son n’est joué que sur le receiver, dont le clavier règle le volume. Le son de ce Mac est rétabli à la fin de la session."
+        case .chinese: return "声音只在接收端播放，可用接收端键盘调节音量。会话结束后恢复此 Mac 的声音。"
         }
     }
 

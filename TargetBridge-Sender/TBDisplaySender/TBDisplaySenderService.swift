@@ -1176,7 +1176,11 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     @Published var isConnected = false
-    @Published var isStreaming = false
+    @Published var isStreaming = false {
+        didSet {
+            if isStreaming != oldValue { updateLocalAudioMute() }
+        }
+    }
     @Published var statusText: String
     @Published var transportKind: TBTransportKind = .thunderboltBridge
     @Published var localInterfaceIP = ""
@@ -3889,6 +3893,12 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     private var shouldRelayAudio: Bool {
         audioEnabled && audioAddonAvailable
+    }
+
+    /// Tell the shared muter whether this session currently sends this Mac's
+    /// audio to its receiver, so local playback can be silenced meanwhile.
+    func updateLocalAudioMute() {
+        TBLocalAudioMute.shared.setRelaying(isStreaming && shouldRelayAudio, session: id)
     }
 
     private func send(_ packet: Data) {

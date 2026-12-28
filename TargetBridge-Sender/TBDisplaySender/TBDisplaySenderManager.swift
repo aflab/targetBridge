@@ -105,6 +105,13 @@ final class TBDisplaySenderService: ObservableObject {
             objectWillChange.send()
         }
     }
+    @Published var muteLocalAudioWhileRelaying: Bool = TBLocalAudioMute.isEnabled {
+        didSet {
+            UserDefaults.standard.set(muteLocalAudioWhileRelaying, forKey: TBLocalAudioMute.enabledDefaultsKey)
+            TBLocalAudioMute.shared.settingChanged()
+            objectWillChange.send()
+        }
+    }
     private var userQuitPending = false
     private var sessionCancellables: [UUID: AnyCancellable] = [:]
     private let receiverDiscovery = TBReceiverDiscovery()
@@ -117,6 +124,7 @@ final class TBDisplaySenderService: ObservableObject {
     private var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
 
     private init() {
+        TBLocalAudioMute.shared.restoreAfterUnexpectedExit()
         discoveryCancellable = receiverDiscovery.$receivers.sink { [weak self] receivers in
             guard let self else { return }
             discoveredReceivers = receivers
