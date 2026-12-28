@@ -16,7 +16,7 @@ struct TBDisplaySenderPermissionAssistant: View {
             permissionRow(copy.screenRecording, granted: CGPreflightScreenCaptureAccess()) {
                 service.requestScreenRecordingPermission()
             }
-            permissionRow(copy.accessibility, granted: AXIsProcessTrusted()) {
+            permissionRow(service.accessibilityPaneName, granted: AXIsProcessTrusted()) {
                 service.requestAccessibilityPermission()
             }
             permissionRow(copy.inputMonitoring, granted: CGPreflightListenEventAccess()) {

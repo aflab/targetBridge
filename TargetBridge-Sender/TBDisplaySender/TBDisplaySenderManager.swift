@@ -153,27 +153,74 @@ final class TBDisplaySenderService: ObservableObject {
         showingPermissionAssistant = !CGPreflightScreenCaptureAccess()
     }
 
-    func requestScreenRecordingPermission() {
-        _ = CGRequestScreenCaptureAccess()
+    /// macOS shows each privacy prompt at most once: after it is dismissed
+    /// ("Later", Deny, or closed) the request APIs return silently. So the
+    /// first press asks macOS; any later press opens the matching Settings pane
+    /// instead of doing nothing.
+    private var requestedPrivacyPermissions = Set<String>()
+
+    private func requestPrivacyPermission(_ pane: String, prompt: () -> Void) {
+        if requestedPrivacyPermissions.insert(pane).inserted {
+            prompt()
+        } else {
+            openPrivacySettings(pane)
+        }
         refreshPrivacyPermissions()
+    }
+
+    func requestScreenRecordingPermission() {
+        requestPrivacyPermission("Privacy_ScreenCapture") {
+            _ = CGRequestScreenCaptureAccess()
+        }
     }
 
     func requestAccessibilityPermission() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        refreshPrivacyPermissions()
+        requestPrivacyPermission(Self.accessibilityPrivacyPane) {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
     }
 
     func requestInputMonitoringPermission() {
-        _ = CGRequestListenEventAccess()
-        refreshPrivacyPermissions()
+        requestPrivacyPermission("Privacy_ListenEvent") {
+            _ = CGRequestListenEventAccess()
+        }
     }
 
-    func openScreenRecordingSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else {
+    /// The "allow this app to control your computer" list. macOS 27 renamed
+    /// that page "System & App Protection Override" but kept this anchor;
+    /// `Privacy_AccessibilityApps` is a different page, limited to assistive
+    /// apps (screen readers) with an Accessibility designation.
+    private static let accessibilityPrivacyPane = "Privacy_Accessibility"
+
+    /// Name of the Privacy & Security page that grants "control your
+    /// computer" on this Mac. macOS 27 renamed it from Accessibility to
+    /// "System & App Protection Override" (Apple's wording per language);
+    /// the page now called Accessibility only lists screen readers and
+    /// similar tools with an Accessibility designation.
+    var accessibilityPaneName: String {
+        let renamed = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+        switch language {
+        case .italian: return renamed ? "Ignora protezioni di sistema e app" : "Accessibilità"
+        case .english: return renamed ? "System & App Protection Override" : "Accessibility"
+        case .german: return renamed ? "Umgehen von Schutzfunktionen für System und Apps" : "Bedienungshilfen"
+        case .french: return renamed ? "Ignorer les protections du système et des apps" : "Accessibilité"
+        case .chinese: return renamed ? "系统与App保护覆盖" : "无障碍"
+        }
+    }
+
+    /// Opens a Privacy & Security page. Uses the System Settings extension ID
+    /// (macOS 13+); the legacy `com.apple.preference.security` ID is remapped
+    /// unreliably on recent macOS and can land on an unrelated page.
+    private func openPrivacySettings(_ pane: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)") else {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    func openScreenRecordingSettings() {
+        openPrivacySettings("Privacy_ScreenCapture")
     }
 
     func restartAfterPermissionChange() {
@@ -239,17 +286,11 @@ final class TBDisplaySenderService: ObservableObject {
     }
 
     func openAccessibilitySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        openPrivacySettings(Self.accessibilityPrivacyPane)
     }
 
     func openInputMonitoringSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        openPrivacySettings("Privacy_ListenEvent")
     }
 
     func configurationChecks(for session: TBDisplaySenderSession) -> [TBConfigurationCheck] {

@@ -1192,6 +1192,8 @@ private struct TBDisplaySenderSessionSettingsSheet: View {
         }
     }
 
+    private var accessibilityPaneName: String { service.accessibilityPaneName }
+
     private var inputPermissionWarningTitle: String {
         switch service.language {
         case .italian: return "Il Sender non può ancora iniettare input"
@@ -1204,25 +1206,25 @@ private struct TBDisplaySenderSessionSettingsSheet: View {
 
     private var inputPermissionWarningBody: String {
         switch service.language {
-        case .italian: return "Per usare 'Receiver è Master', questa app TargetBridge sul Sender deve essere autorizzata in Privacy e Sicurezza > Accessibilità. Apri le impostazioni, abilita l'app che stai usando e poi riapri la sessione. Le scorciatoie configurate richiedono inoltre una sola autorizzazione macOS per controllare System Events."
+        case .italian: return "Per usare 'Receiver è Master', questa app TargetBridge sul Sender deve essere autorizzata in Privacy e Sicurezza > \(accessibilityPaneName). Apri le impostazioni, abilita l'app che stai usando e poi riapri la sessione. Le scorciatoie configurate richiedono inoltre una sola autorizzazione macOS per controllare System Events."
         case .english:
-            return "To use 'Receiver is Master', this TargetBridge app on the sender must be allowed under Privacy & Security > Accessibility. Open the settings, enable the app you are actually running, then reopen the session. Configured shortcuts also require a one-time macOS permission to control System Events."
+            return "To use 'Receiver is Master', this TargetBridge app on the sender must be allowed under Privacy & Security > \(accessibilityPaneName). Open the settings, enable the app you are actually running, then reopen the session. Configured shortcuts also require a one-time macOS permission to control System Events."
         case .german:
-            return "Um 'Empfänger ist Master' zu verwenden, muss diese TargetBridge-App auf dem Sender unter Datenschutz & Sicherheit > Bedienungshilfen erlaubt sein. Öffne die Einstellungen, aktiviere die wirklich verwendete App und öffne dann die Sitzung erneut. Konfigurierte Kurzbefehle benötigen außerdem einmalig die macOS-Erlaubnis, System Events zu steuern."
+            return "Um 'Empfänger ist Master' zu verwenden, muss diese TargetBridge-App auf dem Sender unter Datenschutz & Sicherheit > \(accessibilityPaneName) erlaubt sein. Öffne die Einstellungen, aktiviere die wirklich verwendete App und öffne dann die Sitzung erneut. Konfigurierte Kurzbefehle benötigen außerdem einmalig die macOS-Erlaubnis, System Events zu steuern."
         case .french:
-            return "Pour utiliser « Le receiver est Master », cette app TargetBridge sur le sender doit être autorisée dans Confidentialité et sécurité > Accessibilité. Ouvrez les réglages, activez l’app que vous utilisez réellement, puis rouvrez la session. Les raccourcis configurés exigent aussi une autorisation macOS unique pour contrôler System Events."
+            return "Pour utiliser « Le receiver est Master », cette app TargetBridge sur le sender doit être autorisée dans Confidentialité et sécurité > \(accessibilityPaneName). Ouvrez les réglages, activez l’app que vous utilisez réellement, puis rouvrez la session. Les raccourcis configurés exigent aussi une autorisation macOS unique pour contrôler System Events."
         case .chinese:
-            return "要使用“由接收端控制”，需要在这台 Mac 的“隐私与安全 > 无障碍”中允许 TargetBridge。打开设置，开启你正在运行的这一份 TargetBridge，然后重新打开会话。已设置的快捷键还需要一次性允许 TargetBridge 控制 System Events。"
+            return "要使用“由接收端控制”，需要在这台 Mac 的“隐私与安全 > \(accessibilityPaneName)”中允许 TargetBridge。打开设置，开启你正在运行的这一份 TargetBridge，然后重新打开会话。已设置的快捷键还需要一次性允许 TargetBridge 控制 System Events。"
         }
     }
 
     private var openAccessibilitySettingsTitle: String {
         switch service.language {
-        case .italian: return "Apri Accessibilità"
-        case .english: return "Open Accessibility"
-        case .german: return "Bedienungshilfen öffnen"
-        case .french: return "Ouvrir Accessibilité"
-        case .chinese: return "打开无障碍设置"
+        case .italian: return "Apri \(accessibilityPaneName)"
+        case .english: return "Open \(accessibilityPaneName)"
+        case .german: return "\(accessibilityPaneName) öffnen"
+        case .french: return "Ouvrir \(accessibilityPaneName)"
+        case .chinese: return "打开\(accessibilityPaneName)设置"
         }
     }
 
