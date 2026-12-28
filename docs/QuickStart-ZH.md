@@ -20,14 +20,24 @@ cd TargetBridge-Sender
 
 构建之前，先在 iMac 上安装所需依赖：
 
+使用 [Homebrew](https://brew.sh)：
+
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-brew install ffmpeg sdl2 pkgconf
+brew install ffmpeg sdl2 pkgconf dylibbundler
 ```
+
+或使用 [MacPorts](https://www.macports.org)（推荐用于 Intel Mac，Homebrew 对其支持正在减少）：
+
+```bash
+sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
+```
+
+构建脚本会自动检测已安装的包管理器。如需手动指定，请设置 `TB_PACKAGE_MANAGER=brew` 或 `TB_PACKAGE_MANAGER=port`。
 
 然后开始构建：
 
-> 说明：构建脚本会自动把 FFmpeg 和 SDL2 打包进 `.app` 内，运行时无需 Homebrew。
+> 说明：构建脚本会自动把 FFmpeg 和 SDL2 打包进 `.app` 内，运行时无需 Homebrew 或 MacPorts。
 
 ```bash
 cd TargetBridge-Receiver

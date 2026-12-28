@@ -11,7 +11,8 @@
 #                       with --no-stream)
 #
 # Needs a GUI session (SDL window) and the receiver build deps
-# (brew install ffmpeg sdl2 pkgconf). Exits non-zero on any failed phase.
+# (brew install ffmpeg sdl2 pkgconf, or
+# sudo port install ffmpeg libsdl2 pkgconfig). Exits non-zero on any failed phase.
 
 set -uo pipefail
 

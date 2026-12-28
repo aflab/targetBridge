@@ -20,14 +20,24 @@ App prodotta:
 
 Prima di buildare, installa le dipendenze necessarie sull'iMac:
 
+con [Homebrew](https://brew.sh):
+
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-brew install ffmpeg sdl2 pkgconf
+brew install ffmpeg sdl2 pkgconf dylibbundler
 ```
+
+oppure con [MacPorts](https://www.macports.org) (consigliato sui Mac Intel, dove il supporto di Homebrew si sta riducendo):
+
+```bash
+sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
+```
+
+Lo script di build rileva quale dei due è installato. Per sceglierlo esplicitamente, imposta `TB_PACKAGE_MANAGER=brew` o `TB_PACKAGE_MANAGER=port`.
 
 Poi builda:
 
-Nota: lo script include automaticamente ffmpeg e SDL2 dentro il `.app` — non serve Homebrew a runtime.
+Nota: lo script include automaticamente ffmpeg e SDL2 dentro il `.app` — non serve Homebrew né MacPorts a runtime.
 
 ```bash
 cd TargetBridge-Receiver

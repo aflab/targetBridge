@@ -28,9 +28,82 @@ else
   export TARGETBRIDGE_ALLOW_ADHOC=1
 fi
 
+# Build dependencies come from Homebrew or MacPorts. Homebrew has moved Intel
+# Macs to its lowest support tier, so MacPorts is a first-class alternative.
+# TB_PACKAGE_MANAGER=brew|port picks one explicitly; otherwise Homebrew is
+# used when present, then MacPorts.
+find_tool() {
+  local name="$1"; shift
+  local candidate
+  candidate="$(command -v "$name" 2>/dev/null || true)"
+  if [[ -n "$candidate" ]]; then print -r -- "$candidate"; return 0; fi
+  for candidate in "$@"; do
+    if [[ -x "$candidate" ]]; then print -r -- "$candidate"; return 0; fi
+  done
+  return 1
+}
+BREW_BIN="$(find_tool brew /opt/homebrew/bin/brew /usr/local/bin/brew || true)"
+PORT_BIN="$(find_tool port /opt/local/bin/port || true)"
+PACKAGE_MANAGER="${TB_PACKAGE_MANAGER:-}"
+if [[ -z "$PACKAGE_MANAGER" ]]; then
+  if [[ -n "$BREW_BIN" ]]; then PACKAGE_MANAGER=brew
+  elif [[ -n "$PORT_BIN" ]]; then PACKAGE_MANAGER=port
+  fi
+fi
+case "$PACKAGE_MANAGER" in
+  brew)
+    [[ -n "$BREW_BIN" ]] || { echo "TB_PACKAGE_MANAGER=brew, but Homebrew was not found" >&2; exit 1; }
+    PM_PREFIX="$("$BREW_BIN" --prefix)"
+    INSTALL_HINT="brew install ffmpeg sdl2 pkgconf dylibbundler"
+    ;;
+  port)
+    [[ -n "$PORT_BIN" ]] || { echo "TB_PACKAGE_MANAGER=port, but MacPorts was not found" >&2; exit 1; }
+    PM_PREFIX="${PORT_BIN:h:h}"
+    INSTALL_HINT="sudo port install ffmpeg libsdl2 pkgconfig dylibbundler"
+    ;;
+  "")
+    echo "No package manager found. Install Homebrew (https://brew.sh) or MacPorts (https://www.macports.org), then:" >&2
+    echo "  Homebrew: brew install ffmpeg sdl2 pkgconf dylibbundler" >&2
+    echo "  MacPorts: sudo port install ffmpeg libsdl2 pkgconfig dylibbundler" >&2
+    exit 1
+    ;;
+  *)
+    echo "TB_PACKAGE_MANAGER must be brew or port, not '$PACKAGE_MANAGER'" >&2
+    exit 1
+    ;;
+esac
+export PATH="$PM_PREFIX/bin:$PATH"
+echo "Build dependencies: $PACKAGE_MANAGER ($PM_PREFIX)"
+
+if [[ -z "${PKG:-}" ]]; then
+  if command -v pkgconf &>/dev/null; then PKG=pkgconf
+  elif command -v pkg-config &>/dev/null; then PKG=pkg-config
+  else
+    echo "pkgconf/pkg-config not found. Install the build dependencies with:" >&2
+    echo "  $INSTALL_HINT" >&2
+    exit 1
+  fi
+fi
+export PKG
+if ! "$PKG" --exists libavcodec libavutil libswscale sdl2; then
+  echo "FFmpeg or SDL2 development files are missing ($PKG cannot find them). Install them with:" >&2
+  echo "  $INSTALL_HINT" >&2
+  exit 1
+fi
+if ! command -v dylibbundler &>/dev/null; then
+  if [[ "$PACKAGE_MANAGER" == brew ]]; then
+    echo "Installing dylibbundler..."
+    "$BREW_BIN" install dylibbundler
+  else
+    echo "dylibbundler is missing. Install it with:" >&2
+    echo "  sudo port install dylibbundler" >&2
+    exit 1
+  fi
+fi
+
 cd "$ROOT/TBReceiverC"
 make clean
-make APP_VERSION="${APP_VERSION}" APP_BUILD="$STAMP"
+make PKG="$PKG" APP_VERSION="${APP_VERSION}" APP_BUILD="$STAMP"
 
 mkdir -p "$BUILD_DIR"
 rm -rf "$APP_DIR"
@@ -41,27 +114,36 @@ chmod +x "$APP_DIR/Contents/MacOS/$BIN_NAME"
 cp "$REPO_ROOT/TargetBridge-Shared/Languages/"*.json "$APP_DIR/Contents/Resources/Languages/"
 
 # Bundle dylib dependencies (ffmpeg and SDL) inside the .app.
-# Some Homebrew installations provide sdl2-compat, which loads SDL3 at runtime
+# Some package managers provide sdl2-compat, which loads SDL3 at runtime
 # through dlopen. dylibbundler cannot discover that dependency, while genuine
 # SDL2 does not need SDL3 at all. Inspect the bundled SDL2 artifact instead of
-# assuming which formula Homebrew resolved on the build Mac.
+# assuming which package was installed on the build Mac.
 mkdir -p "$APP_DIR/Contents/Frameworks"
-if ! command -v dylibbundler &>/dev/null; then
-  echo "Installing dylibbundler..."
-  brew install dylibbundler
-fi
-dylibbundler -od -b \
+BUNDLER_LOG="$(mktemp)"
+if ! dylibbundler -od -b \
   -x "$APP_DIR/Contents/MacOS/$BIN_NAME" \
   -d "$APP_DIR/Contents/Frameworks/" \
   -p @executable_path/../Frameworks/ \
-  >/dev/null 2>&1
+  -s "$PM_PREFIX/lib" \
+  >"$BUNDLER_LOG" 2>&1; then
+  echo "dylibbundler failed to bundle the receiver libraries:" >&2
+  tail -20 "$BUNDLER_LOG" >&2
+  rm -f "$BUNDLER_LOG"
+  exit 1
+fi
+rm -f "$BUNDLER_LOG"
 
 SDL2_IN_APP="$(find "$APP_DIR/Contents/Frameworks" -type f -name 'libSDL2*.dylib' -print -quit)"
 if [[ -n "$SDL2_IN_APP" ]] && strings -a "$SDL2_IN_APP" | grep -q 'libSDL3'; then
-  SDL3_PREFIX="$(brew --prefix sdl3 2>/dev/null || true)"
-  SDL3_DYLIB="${SDL3_PREFIX}/lib/libSDL3.dylib"
-  if [[ -z "$SDL3_PREFIX" || ! -f "$SDL3_DYLIB" ]]; then
-    echo "SDL3 runtime library is required by bundled sdl2-compat but was not found" >&2
+  SDL3_DYLIB=""
+  for candidate in "$PM_PREFIX/opt/sdl3/lib/libSDL3.dylib" "$PM_PREFIX/lib/libSDL3.dylib"; do
+    if [[ -f "$candidate" ]]; then SDL3_DYLIB="$candidate"; break; fi
+  done
+  if [[ -z "$SDL3_DYLIB" ]]; then
+    echo "SDL3 runtime library is required by bundled sdl2-compat but was not found. Install it with:" >&2
+    if [[ "$PACKAGE_MANAGER" == brew ]]; then echo "  brew install sdl3" >&2
+    else echo "  sudo port install libsdl3" >&2
+    fi
     exit 1
   fi
   cp -L "$SDL3_DYLIB" "$APP_DIR/Contents/Frameworks/libSDL3.dylib"
@@ -126,20 +208,20 @@ zsh "$SCRIPT_DIR/set_receiver_minimum_macos.sh" "$APP_DIR"
 # Sign the complete bundle only after all runtime dependencies are present.
 "$SCRIPT_DIR/sign_targetbridge_receiver_app.sh" "$APP_DIR"
 
-# A released bundle must never depend on the Homebrew installation used to
-# compile it. Check the executable and every bundled dynamic library after
+# A released bundle must never depend on the Homebrew or MacPorts installation
+# used to compile it. Check the executable and every bundled dynamic library after
 # dylibbundler and the optional SDL3 copy have completed.
 MACHO_FILES=(
   "$APP_DIR/Contents/MacOS/$BIN_NAME"
   "$APP_DIR/Contents/Frameworks/"*.dylib(N)
 )
-EXTERNAL_HOMEBREW_REFS="$(
+EXTERNAL_PACKAGE_REFS="$(
   otool -L "${MACHO_FILES[@]}" 2>/dev/null |
-    awk '$1 ~ /^\/(usr\/local|opt\/homebrew)\// { print }'
+    awk -v prefix="$PM_PREFIX/" '$1 ~ /^\/(usr\/local|opt\/homebrew|opt\/local)\// || index($1, prefix) == 1 { print }'
 )"
-if [[ -n "$EXTERNAL_HOMEBREW_REFS" ]]; then
-  echo "Receiver bundle still contains external Homebrew references:" >&2
-  echo "$EXTERNAL_HOMEBREW_REFS" >&2
+if [[ -n "$EXTERNAL_PACKAGE_REFS" ]]; then
+  echo "Receiver bundle still references libraries outside the app:" >&2
+  echo "$EXTERNAL_PACKAGE_REFS" >&2
   exit 1
 fi
 

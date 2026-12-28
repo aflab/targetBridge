@@ -1,11 +1,12 @@
 # TBReceiver pure-C build (macOS target).
 #
-# Prerequisites on the iMac (Intel) running OCLP macOS 14:
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-#   brew install ffmpeg sdl2 pkgconf
+# Prerequisites on the receiver Mac, from Homebrew or MacPorts:
+#   brew install ffmpeg sdl2 pkgconf dylibbundler
+#   sudo port install ffmpeg libsdl2 pkgconfig dylibbundler
 #
 # Build:
-#   make
+#   make                                         # Homebrew
+#   PATH=/opt/local/bin:$PATH make PKG=pkg-config  # MacPorts
 #
 # Run:
 #   ./tbreceiver              # fullscreen
