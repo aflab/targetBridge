@@ -262,7 +262,7 @@ static int is_thunderbolt_port(const char *name) {
 #if defined(__APPLE__)
     if (!name || !*name) return 0;
     io_iterator_t iterator = 0;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault,
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, /* default main port; kIOMainPortDefault needs macOS 12 */
                                      IOServiceMatching("IOEthernetInterface"),
                                      &iterator) != KERN_SUCCESS) {
         return 0;
